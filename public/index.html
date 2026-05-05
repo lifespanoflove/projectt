@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Local Explorer</title>
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,700;1,400&family=DM+Sans:wght@300;400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css"/>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<style>
+  :root {
+    --sand: #f5efe6; --warm: #e8ddd0; --terra: #c4703f;
+    --teal: #2d7a6e; --teal-light: #3d9e8e; --ink: #1a1410;
+    --muted: #7a6a58; --card: #fffdf9; --shadow: rgba(60,40,10,0.10);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: 'DM Sans', sans-serif; background: var(--sand); color: var(--ink); min-height: 100vh; }
+
+  header {
+    background: var(--ink); padding: 18px 28px 14px;
+    display: flex; align-items: center; justify-content: space-between;
+    position: sticky; top: 0; z-index: 1000; border-bottom: 3px solid var(--terra);
+    gap: 12px; flex-wrap: wrap;
+  }
+  .logo { font-family: 'Playfair Display', serif; font-size: 1.55rem; color: var(--sand); white-space: nowrap; }
+  .logo span { color: var(--terra); font-style: italic; }
+  .location-bar { display: flex; align-items: center; gap: 8px; flex: 1; justify-content: flex-end; flex-wrap: wrap; }
+  .location-display {
+    font-size: 0.78rem; color: var(--muted); background: #2a2018;
+    border-radius: 20px; padding: 5px 14px; display: flex; align-items: center; gap: 6px;
+    max-width: 260px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--teal); flex-shrink: 0; }
+  .dot.pending { background: #d97706; animation: pulse 1.2s ease-in-out infinite; }
+  @keyframes pulse { 0%,100%{opacity:1}50%{opacity:0.4} }
+  .loc-btn {
+    background: transparent; border: 1.5px solid #4a3828; color: var(--muted);
+    border-radius: 20px; padding: 5px 14px; font-family: 'DM Sans', sans-serif;
+    font-size: 0.78rem; cursor: pointer; transition: all 0.15s; white-space: nowrap;
+  }
+  .loc-btn:hover { border-color: var(--terra); color: var(--sand); }
+
+  .filter-bar {
+    background: var(--warm); padding: 11px 24px;
+    display: flex; gap: 8px; flex-wrap: wrap; align-items: center;
+    border-bottom: 1px solid #d4c8b8; position: sticky; top: 63px; z-index: 999;
+  }
+  .filter-btn {
+    background: transparent; border: 1.5px solid #b8a898; color: var(--muted);
+    border-radius: 20px; padding: 4px 13px; font-family: 'DM Sans', sans-serif;
+    font-size: 0.79rem; cursor: pointer; transition: all 0.15s;
+  }
+  .filter-btn.active, .filter-btn:hover { background: var(--terra); border-color: var(--terra); color: white; }
+  .filter-label { font-size: 0.74rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.07em; }
+  .refresh-btn {
+    margin-left: auto; background: var(--teal); color: white; border: none;
+    border-radius: 20px; padding: 5px 16px; font-family: 'DM Sans', sans-serif;
+    font-size: 0.79rem; cursor: pointer; transition: background 0.15s;
+  }
+  .refresh-btn:hover { background: var(--teal-light); }
+  .refresh-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+  .main { display: grid; grid-template-columns: 1fr 400px; height: calc(100vh - 112px); }
+  .cards-panel { padding: 18px 22px; overflow-y: auto; height: 100%; }
+
+  .section-title {
+    font-family: 'Playfair Display', serif; font-size: 1.08rem; color: var(--ink);
+    margin-bottom: 11px; margin-top: 20px; display: flex; align-items: center; gap: 8px;
+  }
+  .section-title:first-child { margin-top: 0; }
+  .section-title::after { content:''; flex:1; height:1px; background:#d4c8b8; margin-left:8px; }
+
+  .card {
+    background: var(--card); border-radius: 10px; padding: 14px 15px; margin-bottom: 9px;
+    box-shadow: 0 2px 8px var(--shadow); border-left: 4px solid transparent;
+    transition: transform 0.13s, box-shadow 0.13s; cursor: pointer; position: relative;
+  }
+  .card:hover { transform: translateY(-2px); box-shadow: 0 5px 16px var(--shadow); }
+  .card.event         { border-left-color: #c4703f; }
+  .card.destination   { border-left-color: #2d7a6e; }
+  .card.entertainment { border-left-color: #8b5cf6; }
+  .card.walkable      { border-left-color: #d97706; }
+
+  .card-type { font-size: 0.66rem; text-transform: uppercase; letter-spacing: 0.1em; font-weight: 500; margin-bottom: 3px; }
+  .card.event         .card-type { color: #c4703f; }
+  .card.destination   .card-type { color: #2d7a6e; }
+  .card.entertainment .card-type { color: #8b5cf6; }
+  .card.walkable      .card-type { color: #d97706; }
+
+  .card-title { font-family: 'Playfair Display', serif; font-size: 0.95rem; color: var(--ink); margin-bottom: 4px; line-height: 1.3; padding-right: 62px; }
+  .card-meta  { font-size: 0.74rem; color: var(--muted); margin-bottom: 4px; display: flex; gap: 10px; flex-wrap: wrap; }
+  .card-desc  { font-size: 0.79rem; color: #5a4a38; line-height: 1.55; }
+  .card-dist  { position: absolute; top: 12px; right: 12px; background: var(--warm); border-radius: 10px; padding: 2px 8px; font-size: 0.68rem; color: var(--muted); white-space: nowrap; }
+
+  .map-panel { background: #0d1117; border-left: 3px solid var(--terra); display: flex; flex-direction: column; height: 100%; }
+  .map-header { padding: 10px 15px 8px; background: #161b22; border-bottom: 1px solid #2d2d2d; flex-shrink: 0; }
+  .map-header h3 { font-family: 'Playfair Display', serif; color: var(--sand); font-size: 0.9rem; font-style: italic; }
+  .map-header p  { font-size: 0.71rem; color: var(--muted); margin-top: 1px; }
+  #map { flex: 1; width: 100%; }
+  .legend { display: flex; gap: 12px; flex-wrap: wrap; padding: 7px 15px; background: #161b22; border-top: 1px solid #2d2d2d; flex-shrink: 0; }
+  .legend-item { display: flex; align-items: center; gap: 5px; font-size: 0.68rem; color: var(--muted); }
+  .legend-dot  { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
+
+  .loading-screen { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 80px 20px; gap: 15px; }
+  .spinner { width: 38px; height: 38px; border: 3px solid var(--warm); border-top-color: var(--terra); border-radius: 50%; animation: spin 0.85s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .loading-text { font-family: 'Playfair Display', serif; font-style: italic; color: var(--muted); font-size: 1rem; }
+  .loading-sub  { font-size: 0.76rem; color: #a09080; text-align: center; line-height: 1.6; max-width: 280px; }
+
+  .error-msg { background: #fff3f0; border: 1.5px solid #f0c0b0; border-radius: 10px; padding: 16px; color: #8b3a20; font-size: 0.82rem; margin: 18px; line-height: 1.6; }
+
+  .loc-prompt { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 60px 30px; gap: 16px; text-align: center; }
+  .loc-prompt h2 { font-family: 'Playfair Display', serif; font-size: 1.3rem; color: var(--ink); }
+  .loc-prompt p  { font-size: 0.84rem; color: var(--muted); max-width: 300px; line-height: 1.6; }
+  .loc-prompt-btn { background: var(--terra); color: white; border: none; border-radius: 24px; padding: 10px 28px; font-family: 'DM Sans', sans-serif; font-size: 0.9rem; cursor: pointer; transition: background 0.15s; }
+  .loc-prompt-btn:hover { background: #a85a30; }
+  .loc-manual { font-size: 0.78rem; color: var(--muted); cursor: pointer; text-decoration: underline; margin-top: 4px; }
+  .manual-input-wrap { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; justify-content: center; }
+  .manual-input { border: 1.5px solid #c4b8a8; border-radius: 8px; padding: 7px 12px; font-family: 'DM Sans', sans-serif; font-size: 0.82rem; background: var(--card); color: var(--ink); outline: none; width: 220px; }
+  .manual-input:focus { border-color: var(--terra); }
+  .manual-submit { background: var(--teal); color: white; border: none; border-radius: 8px; padding: 7px 16px; font-family: 'DM Sans', sans-serif; font-size: 0.82rem; cursor: pointer; }
+  .manual-submit:hover { background: var(--teal-light); }
+
+  @media (max-width: 860px) {
+    .main { grid-template-columns: 1fr; height: auto; }
+    .map-panel { height: 300px; border-left: none; border-top: 3px solid var(--terra); }
+    .cards-panel { height: auto; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">Local <span>Explorer</span></div>
+  <div class="location-bar">
+    <div class="location-display">
+      <span class="dot pending" id="locDot"></span>
+      <span id="locText">No location set</span>
+    </div>
+    <button class="loc-btn" id="geoBtn">📍 Use My Location</button>
+  </div>
+</header>
+
+<div class="filter-bar">
+  <span class="filter-label">Show:</span>
+  <button class="filter-btn active" data-filter="all">All</button>
+  <button class="filter-btn" data-filter="event">Events</button>
+  <button class="filter-btn" data-filter="destination">Destinations</button>
+  <button class="filter-btn" data-filter="entertainment">Entertainment</button>
+  <button class="filter-btn" data-filter="walkable">Walkable Areas</button>
+  <button class="refresh-btn" id="refreshBtn" disabled>↻ Refresh</button>
+</div>
+
+<div class="main">
+  <div class="cards-panel" id="cardsPanel">
+    <div class="loc-prompt">
+      <h2>Where are you?</h2>
+      <p>Allow location access to find events and places within 2 hours of wherever you are right now.</p>
+      <button class="loc-prompt-btn" id="locPromptBtn">📍 Allow Location</button>
+      <span class="loc-manual" id="showManual">Enter a city manually instead</span>
+      <div id="manualWrap" style="display:none">
+        <div class="manual-input-wrap">
+          <input class="manual-input" id="manualCity" placeholder="e.g. Yulee, FL or Clemson, SC" />
+          <button class="manual-submit" id="manualSubmit">Go</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="map-panel">
+    <div class="map-header">
+      <h3>Region Map</h3>
+      <p>Click a card to zoom to that spot</p>
+    </div>
+    <div id="map"></div>
+    <div class="legend">
+      <div class="legend-item"><div class="legend-dot" style="background:#c4703f"></div>Events</div>
+      <div class="legend-item"><div class="legend-dot" style="background:#2d7a6e"></div>Destinations</div>
+      <div class="legend-item"><div class="legend-dot" style="background:#8b5cf6"></div>Entertainment</div>
+      <div class="legend-item"><div class="legend-dot" style="background:#d97706"></div>Walkable</div>
+    </div>
+  </div>
+</div>
+
+<script>
+const map = L.map('map').setView([30.63, -81.52], 7);
+L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+  attribution: '© OpenStreetMap © CARTO', subdomains: 'abcd', maxZoom: 19
+}).addTo(map);
+
+let allItems = [], activeFilter = 'all';
+let currentLat = null, currentLng = null, currentLocationName = null;
+const markerMap = new Map();
+const colors = { event:'#c4703f', destination:'#2d7a6e', entertainment:'#8b5cf6', walkable:'#d97706' };
+
+function makeIcon(type) {
+  const c = colors[type] || '#888';
+  return L.divIcon({
+    className: '',
+    html: `<div style="width:13px;height:13px;background:${c};border:2px solid rgba(255,255,255,0.75);border-radius:50%;box-shadow:0 1px 5px rgba(0,0,0,0.5)"></div>`,
+    iconSize: [13,13], iconAnchor: [6,6]
+  });
+}
+function clearMarkers() { markerMap.forEach(m => map.removeLayer(m)); markerMap.clear(); }
+function plotMarkers(items) {
+  clearMarkers();
+  items.forEach(item => {
+    if (!item.lat || !item.lng) return;
+    const m = L.marker([item.lat, item.lng], { icon: makeIcon(item.type) })
+      .addTo(map)
+      .bindPopup(`<strong style="font-size:13px">${item.title}</strong><br><span style="color:#666;font-size:12px">${item.location}</span>`);
+    markerMap.set(item.id, m);
+  });
+}
+
+function setLocationDisplay(name) {
+  document.getElementById('locText').textContent = name;
+  document.getElementById('locDot').classList.remove('pending');
+}
+
+async function reverseGeocode(lat, lng) {
+  try {
+    const r = await fetch(`https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lng}&format=json`);
+    const d = await r.json();
+    const city = d.address?.city || d.address?.town || d.address?.village || d.address?.county || 'your location';
+    const state = d.address?.state_code || d.address?.state || '';
+    return state ? `${city}, ${state}` : city;
+  } catch { return `${lat.toFixed(2)}, ${lng.toFixed(2)}`; }
+}
+
+async function activateLocation(lat, lng, name) {
+  currentLat = lat; currentLng = lng; currentLocationName = name;
+  setLocationDisplay(name);
+  map.setView([lat, lng], 8);
+  document.getElementById('refreshBtn').disabled = false;
+  await fetchData();
+}
+
+function requestGPS() {
+  if (!navigator.geolocation) {
+    alert('Geolocation not supported. Please enter a city manually.');
+    return;
+  }
+  document.getElementById('locText').textContent = 'Locating…';
+  document.getElementById('locDot').classList.add('pending');
+  navigator.geolocation.getCurrentPosition(
+    async (pos) => {
+      const lat = pos.coords.latitude, lng = pos.coords.longitude;
+      const name = await reverseGeocode(lat, lng);
+      await activateLocation(lat, lng, name);
+    },
+    () => {
+      document.getElementById('locText').textContent = 'No location set';
+      alert('Could not get your location. Try entering a city manually.');
+    },
+    { timeout: 10000, maximumAge: 60000 }
+  );
+}
+
+document.getElementById('geoBtn').addEventListener('click', requestGPS);
+document.getElementById('locPromptBtn').addEventListener('click', requestGPS);
+document.getElementById('showManual').addEventListener('click', () => {
+  document.getElementById('manualWrap').style.display = 'block';
+  document.getElementById('manualCity').focus();
+});
+
+async function geocodeCity(city) {
+  const r = await fetch(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(city)}&format=json&limit=1`);
+  const d = await r.json();
+  if (!d.length) throw new Error('City not found');
+  return {
+    lat: parseFloat(d[0].lat),
+    lng: parseFloat(d[0].lon),
+    name: d[0].display_name.split(',').slice(0,2).join(',').trim()
+  };
+}
+
+async function handleManual() {
+  const city = document.getElementById('manualCity').value.trim();
+  if (!city) return;
+  try {
+    document.getElementById('locText').textContent = 'Looking up…';
+    const { lat, lng, name } = await geocodeCity(city);
+    await activateLocation(lat, lng, name);
+  } catch {
+    alert('Could not find that city. Try "Yulee, FL" or "Clemson, SC".');
+  }
+}
+
+document.getElementById('manualSubmit').addEventListener('click', handleManual);
+document.getElementById('manualCity').addEventListener('keydown', e => { if (e.key === 'Enter') handleManual(); });
+
+async function fetchData() {
+  if (!currentLat || !currentLng) return;
+  const btn = document.getElementById('refreshBtn');
+  btn.disabled = true; btn.textContent = '… Searching';
+
+  document.getElementById('cardsPanel').innerHTML = `
+    <div class="loading-screen">
+      <div class="spinner"></div>
+      <div class="loading-text">Searching near ${currentLocationName}…</div>
+      <div class="loading-sub">Scanning events, venues, Reddit, and local news within 2 hours</div>
+    </div>`;
+
+  const today = new Date().toLocaleDateString('en-US', { weekday:'long', year:'numeric', month:'long', day:'numeric' });
+  const messages = [{
+    role: 'user',
+    content: `Today is ${today}. My location is: ${currentLocationName} (coordinates: ${currentLat.toFixed(4)}, ${currentLng.toFixed(4)}). Find current/upcoming events and places within 2 hours. Search Reddit, Eventbrite, local news, and community calendars. Include small events too. Reply with ONLY the JSON object — start with { and end with }.`
+  }];
+
+  try {
+    const resp = await fetch('/.netlify/functions/search', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messages })
+    });
+
+    if (!resp.ok) {
+      const e = await resp.json().catch(() => ({}));
+      throw new Error(e.error || `Server error ${resp.status}`);
+    }
+
+    const data = await resp.json();
+    if (data.error) throw new Error(data.error);
+
+    let raw = (data.text || '').replace(/```json\s*/gi, '').replace(/```\s*/g, '').trim();
+    const s = raw.indexOf('{'), e2 = raw.lastIndexOf('}');
+    if (s === -1 || e2 === -1) throw new Error('No JSON in response — try refreshing.');
+
+    const parsed = JSON.parse(raw.slice(s, e2 + 1));
+    allItems = (parsed.items || []).filter(i => i.lat && i.lng && i.id);
+    if (!allItems.length) throw new Error('No results returned — try refreshing.');
+
+    renderCards(allItems);
+    plotMarkers(allItems);
+
+  } catch (err) {
+    document.getElementById('cardsPanel').innerHTML = `
+      <div class="error-msg">
+        <strong>⚠️ Could not load results</strong><br><br>
+        ${err.message}<br><br>
+        Hit <em>↻ Refresh</em> to try again.
+      </div>`;
+    console.error(err);
+  } finally {
+    btn.disabled = false; btn.textContent = '↻ Refresh';
+  }
+}
+
+const groupMeta = {
+  event:         { label: 'Upcoming Events',       icon: '🎉' },
+  destination:   { label: 'Destinations & Nature', icon: '🌿' },
+  entertainment: { label: 'Entertainment Venues',  icon: '🎳' },
+  walkable:      { label: 'Walkable Areas',         icon: '🚶' },
+};
+const typeLabel = { event:'Event', destination:'Destination', entertainment:'Entertainment', walkable:'Walkable Area' };
+
+function renderCards(items) {
+  const panel = document.getElementById('cardsPanel');
+  panel.innerHTML = '';
+  const filtered = activeFilter === 'all' ? items : items.filter(i => i.type === activeFilter);
+  if (!filtered.length) {
+    panel.innerHTML = `<div style="padding:40px;text-align:center;color:var(--muted);font-style:italic">No items in this category.</div>`;
+    return;
+  }
+  const groups = { event:[], destination:[], entertainment:[], walkable:[] };
+  filtered.forEach(i => { if (groups[i.type]) groups[i.type].push(i); });
+
+  for (const [type, gItems] of Object.entries(groups)) {
+    if (!gItems.length) continue;
+    const h = document.createElement('div');
+    h.className = 'section-title';
+    h.innerHTML = `<span>${groupMeta[type].icon}</span>${groupMeta[type].label}`;
+    panel.appendChild(h);
+    gItems.forEach(item => {
+      const card = document.createElement('div');
+      card.className = `card ${type}`;
+      const tags = (item.tags || []).slice(0, 2).map(t => `<span>#${t}</span>`).join('');
+      card.innerHTML = `
+        ${item.distance ? `<div class="card-dist">${item.distance}</div>` : ''}
+        <div class="card-type">${typeLabel[type]}</div>
+        <div class="card-title">${item.title}</div>
+        <div class="card-meta">
+          <span>📍 ${item.location}</span>
+          ${item.date ? `<span>🗓 ${item.date}</span>` : ''}
+          ${tags}
+        </div>
+        <div class="card-desc">${item.description}</div>`;
+      card.addEventListener('click', () => {
+        const m = markerMap.get(item.id);
+        if (m) { map.setView([item.lat, item.lng], 13, { animate: true }); m.openPopup(); }
+      });
+      panel.appendChild(card);
+    });
+  }
+}
+
+document.querySelectorAll('.filter-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    activeFilter = btn.dataset.filter;
+    if (allItems.length) {
+      renderCards(allItems);
+      plotMarkers(activeFilter === 'all' ? allItems : allItems.filter(i => i.type === activeFilter));
+    }
+  });
+});
+
+document.getElementById('refreshBtn').addEventListener('click', fetchData);
+</script>
+</body>
+</html>
